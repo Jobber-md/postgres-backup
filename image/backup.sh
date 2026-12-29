@@ -89,6 +89,10 @@ outside_flags() {
   [ "$WHOLE" = whole ] || echo "$quick"
 }
 
+# A folder with all that is in it. rclone's own `purge` asks the bucket whether it keeps versions, and
+# a key for the objects alone may not ask that: an error for each folder.
+remove() { rclone delete --rmdirs "$1" && rclone rmdir "$1"; }
+
 is_empty() { [ -z "$(rclone lsf --max-depth 1 --exclude "/$GONE/**" "$1" | head -n 1)" ]; }
 
 # A new server's empty bucket, or one that is lost, must not empty the copies.
@@ -113,7 +117,7 @@ mirror() {
 
   for day in $(rclone lsf --dirs-only "$to$sep$GONE" 2> /dev/null); do
     if [[ $day < $(date -u -d "-${BACKUP_KEEP_DAYS:-14} days" +%Y-%m-%dT%H%M%S) ]]; then
-      rclone purge "$to$sep$GONE/${day%/}" || return
+      remove "$to$sep$GONE/${day%/}" || return
     fi
   done
 }

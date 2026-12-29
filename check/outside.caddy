@@ -1,11 +1,18 @@
 # The store outside, with the ways of Cloudflare's R2: it answers an upload with a version of the
-# file, and knows no question about a version.
+# file, knows no question about a version, and lets a key to nothing but the objects.
 https://outside {
 	tls internal
 	log
 
 	@version query versionId=*
 	respond @version "NotImplemented" 501
+
+	# The key is for the objects alone: it may ask nothing of the bucket itself.
+	@bucket {
+		path /outside /outside/
+		expression `{query}.contains("versioning") || {query}.contains("location") || {method} in ["HEAD", "PUT"]`
+	}
+	respond @bucket "<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>" 403
 
 	@put method PUT
 	header @put >x-amz-version-id "a-version"
