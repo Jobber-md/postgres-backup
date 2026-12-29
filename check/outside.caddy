@@ -1,0 +1,4 @@
+https://outside {
+	tls internal
+	reverse_proxy rustfs:9000
+}
