@@ -69,6 +69,8 @@ has() { dc exec -T backup test -f "$1"; }
 questions() { dc logs outside 2> /dev/null | grep -c '"method":"HEAD"' || true; }
 is_archived() { [ "$(sql first "select last_archived_wal >= '$1' from pg_stat_archiver")" = t ]; }
 
+is_failing() { [ "$(sql first "select last_failed_time > coalesce(last_archived_time, '-infinity') from pg_stat_archiver")" = t ]; }
+
 archive() {
   local wal
 
@@ -116,6 +118,23 @@ logs=$(dc logs backup)
 [[ $(backup list) == *'cipher: mixed'* ]] || fail "the store outside is not sealed"
 
 check_database() {
+  say "one database in a file"
+  within 10 "the journal leaves" dc exec -T backup grep -qx 'backup_journal_failing 0' /metrics/backup_journal.prom
+  dc run --rm --no-deps backup backup.sh dump second > "$folder/log" 2>&1 || { cat "$folder/log"; fail "the dump"; }
+  sql second "insert into other values ('a mistake')" > /dev/null
+  dc exec -T --user postgres backup bash -c 'pg_restore --username owner --clean --if-exists --exit-on-error -d second /backups/dumps/second-*.dump'
+  same "the rows" "$(sql second 'select string_agg(what, $$, $$) from other')" here
+
+  say "a store outside that takes no journal"
+  dc stop outside > /dev/null 2>&1
+  sql first 'select pg_switch_wal()' > /dev/null
+  within 90 "the database knows it" is_failing
+  dc exec -T --user postgres backup touch -d '20 days ago' /backups/dumps/old.dump
+  dc restart --timeout 5 --no-deps backup > /dev/null 2>&1
+  within 60 "it is told of" dc exec -T backup grep -qx 'backup_journal_failing 1' /metrics/backup_journal.prom
+  within 10 "an old dump is deleted" dc exec -T backup test ! -e /backups/dumps/old.dump
+  dc up --detach --wait outside > /dev/null 2>&1
+
   say "back to a moment"
   sleep 1
   moment=$(sql first "select to_char(now(), 'YYYY-MM-DD HH24:MI:SSOF')")
