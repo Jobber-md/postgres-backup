@@ -5,6 +5,7 @@
 #   backup.sh watch            what the container does: all of the below by its time
 #   backup.sh database [full]  a backup of the database now
 #   backup.sh files [whole]    the files that are not in the backups yet; `whole` asks of each one
+#   backup.sh dump <database>  one database into a file of its own, before its migrations
 #   backup.sh check            restores the newest backup aside, reads all of it, throws it away
 #   backup.sh list             what there is to restore from
 #   backup.sh restore-database <moment | latest>   into the volume of a stopped database
@@ -74,6 +75,37 @@ database() {
   done
 
   succeeded database
+}
+
+# One database, to be put back without the others. Kept on the server alone, as long as the backups:
+# what is outside can be put back as it was at any moment.
+dump() {
+  local name=${1:?a database}
+  local file
+
+  file=/backups/dumps/$name-$(date +%Y%m%d-%H%M%S).dump
+  mkdir -p /backups/dumps
+  pg_dump --username "$SUPERUSER" --dbname "$name" --format custom --file "$file.partial"
+  pg_restore --list "$file.partial" > /dev/null
+  mv "$file.partial" "$file"
+  log "$name is in $file"
+}
+
+remove_old_dumps() {
+  [ ! -d /backups/dumps ] || find /backups/dumps -type f -mtime "+$((${BACKUP_KEEP_DAYS:-14} - 1))" -delete
+}
+
+# Whether the newest piece of the journal didn't leave. The database goes on trying, and until it
+# has, what was written since is on the server alone.
+look_at_journal() {
+  local failing
+
+  # Before the first backup there is nowhere for it to go.
+  ! is_first || return 0
+  failing=$(psql --username "$SUPERUSER" --dbname postgres -Atc "select (coalesce(last_failed_time > coalesce(last_archived_time, '-infinity'), false))::int from pg_stat_archiver") || return
+
+  echo "backup_journal_failing $failing" > /metrics/backup_journal.prom.partial
+  mv /metrics/backup_journal.prom.partial /metrics/backup_journal.prom
 }
 
 # What was changed and deleted lies in here for BACKUP_KEEP_DAYS, by the minute it was found so.
@@ -255,14 +287,26 @@ nightly() {
 # Every five minutes the files, as often as the journal leaves, and at night the database.
 watch() {
   local not_before=0
+  local has_stanza=
 
   wait_for_database
-  pgbackrest --stanza="$STANZA" stanza-create
 
   while true; do
+    remove_old_dumps
+    look_at_journal || log "the database didn't say how its journal is"
+
+    # A store that doesn't answer now is asked again: the files and the alerts don't wait for it.
+    if [ -z "$has_stanza" ]; then
+      if pgbackrest --stanza="$STANZA" stanza-create; then
+        has_stanza=1
+      else
+        log "a store is not ready for the database, the next try is in five minutes"
+      fi
+    fi
+
     "$0" files || log "the files were not copied"
 
-    if is_time && [ "$(date +%s)" -ge "$not_before" ]; then
+    if [ -n "$has_stanza" ] && is_time && [ "$(date +%s)" -ge "$not_before" ]; then
       if nightly; then
         date +%F > "$NIGHT"
       else
@@ -271,6 +315,8 @@ watch() {
         not_before=$(($(date +%s) + 3600))
       fi
     fi
+
+    look_at_journal || log "the database didn't say how its journal is"
 
     sleep 300 &
     wait $!
@@ -281,9 +327,10 @@ case ${1:-} in
   watch) trap 'exit 0' TERM INT; watch ;;
   database) database "${2:-incr}" ;;
   files) files "${2:-}" ;;
+  dump) dump "${2:-}" ;;
   check) check ;;
   list) pgbackrest --stanza="$STANZA" info ;;
   restore-database) restore_database "${2:-}" ;;
   restore-files) restore_files ;;
-  *) sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,14s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

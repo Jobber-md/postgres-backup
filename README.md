@@ -26,7 +26,7 @@ x-backups: &backups
 
 services:
   postgres:
-    image: ghcr.io/jobber-md/postgres-backup:19-4
+    image: ghcr.io/jobber-md/postgres-backup:19-5
     init: true
     stop_grace_period: 2m
     environment:
@@ -38,7 +38,7 @@ services:
       - backups:/backups
 
   backup:
-    image: ghcr.io/jobber-md/postgres-backup:19-4
+    image: ghcr.io/jobber-md/postgres-backup:19-5
     init: true
     command: [backup.sh, watch]
     environment:
@@ -78,7 +78,7 @@ Every 5 minutes the copy of the files outside is compared by the list of the sto
 Try it before the project's backups go there. In a folder of its own it puts, changes, deletes and brings back files, and takes all of it away:
 
 ```bash
-docker run --rm --env-file <(grep '^BACKUP_S3_' .env.prod) --entrypoint try-store.sh ghcr.io/jobber-md/postgres-backup:19-4
+docker run --rm --env-file <(grep '^BACKUP_S3_' .env.prod) --entrypoint try-store.sh ghcr.io/jobber-md/postgres-backup:19-5
 ```
 
 ## Commands
@@ -86,6 +86,7 @@ docker run --rm --env-file <(grep '^BACKUP_S3_' .env.prod) --entrypoint try-stor
 ```bash
 docker compose exec --user postgres backup backup.sh list    # what there is
 docker compose exec --user postgres backup backup.sh check   # restore aside and read all of it
+docker compose run --rm --no-deps backup backup.sh dump app  # one database into /backups/dumps, before its migrations
 ```
 
 To restore, with the service, `backup` and `postgres` stopped:
@@ -100,7 +101,12 @@ The commands are the same on a new server: the data comes from the store outside
 
 ## Alerts
 
-Successes are written to the volume `/metrics` for node_exporter: `backup_last_success_seconds{what="database|files|check"}`. A project needs an alert for each of the three being long ago, one for none so far (`absent`), and one for the journal not leaving: `pg_stat_archiver` in the database.
+`backup` writes to the volume `/metrics` for node_exporter:
+
+| Metric | An alert for |
+| --- | --- |
+| `backup_last_success_seconds{what="database\|files\|check"}` | Each of the three being long ago, and none so far (`absent`) |
+| `backup_journal_failing` | 1 for a quarter of an hour: the journal doesn't leave, and what is written is on the server alone |
 
 ## A new version
 
