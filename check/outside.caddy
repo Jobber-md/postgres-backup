@@ -1,4 +1,13 @@
+# The store outside, with the ways of Cloudflare's R2: it answers an upload with a version of the
+# file, and knows no question about a version.
 https://outside {
 	tls internal
+
+	@version query versionId=*
+	respond @version "NotImplemented" 501
+
+	@put method PUT
+	header @put >x-amz-version-id "a-version"
+
 	reverse_proxy rustfs:9000
 }

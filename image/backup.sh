@@ -42,6 +42,9 @@ if is_outside; then
   export RCLONE_CONFIG_STORE_SECRET_ACCESS_KEY="$BACKUP_S3_SECRET_KEY"
   # The key makes no buckets, and need not be let to look whether there is one.
   export RCLONE_CONFIG_STORE_NO_CHECK_BUCKET=true
+  # rclone asks for a file it has put by its version, and R2 knows no such question: each file would
+  # be an error. A broken upload is seen without it, by the checksum in the answer.
+  export RCLONE_CONFIG_STORE_NO_HEAD=true
   export RCLONE_CONFIG_SEALED_TYPE=crypt RCLONE_CONFIG_SEALED_REMOTE="store:$BACKUP_S3_BUCKET/files"
   RCLONE_CONFIG_SEALED_PASSWORD=$(printf %s "$BACKUP_PASSWORD" | rclone obscure -)
   export RCLONE_CONFIG_SEALED_PASSWORD
@@ -255,5 +258,5 @@ case ${1:-} in
   list) pgbackrest --stanza="$STANZA" info ;;
   restore-database) restore_database "${2:-}" ;;
   restore-files) restore_files ;;
-  *) sed -n '2,14s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac
