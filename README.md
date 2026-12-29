@@ -26,7 +26,7 @@ x-backups: &backups
 
 services:
   postgres:
-    image: ghcr.io/jobber-md/postgres-backup:19-5
+    image: ghcr.io/jobber-md/postgres-backup:19-6
     init: true
     stop_grace_period: 2m
     environment:
@@ -38,7 +38,7 @@ services:
       - backups:/backups
 
   backup:
-    image: ghcr.io/jobber-md/postgres-backup:19-5
+    image: ghcr.io/jobber-md/postgres-backup:19-6
     init: true
     command: [backup.sh, watch]
     environment:
@@ -66,19 +66,20 @@ services:
 | `BACKUP_KEEP_DAYS` | 14 | How many days back the database can be put as it was at any moment. The oldest data stays up to a week longer |
 | `BACKUP_HOUR` | 3 | The hour of the night's backup, by `TZ` |
 | `BACKUP_FILES` | `kept` | `kept`: files never change and are never deleted, so the copy is only added to. `mirrored`: they change and are deleted, and what was there before stays for `BACKUP_KEEP_DAYS` |
+| `BACKUP_FILES_ON_SERVER` | `yes` | `no`: the files go straight to the store outside, which is then a must. For so many files that a second copy would fill the disk. A file changed to one of the same size is then seen at night |
 | `BACKUP_STANZA` | `main` | The name of the database in the backups. Don't change it in a project that runs: the backups made before are no longer seen |
 | `POSTGRES_USER` | `postgres` | The superuser. If it is another, set it for both containers |
 
 Without `S3_BUCKET` only the database is backed up.
 
-Every 5 minutes the copy of the files outside is compared by the list of the store alone, as a paid question about each file would add up to millions a month. Every night each file is asked of (`backup.sh files whole`): that finds one changed while its copy was on the way.
+Every 5 minutes the copy of the files outside is compared by the list of the store alone, as a paid question about each file would add up to millions a month. Every night each file is asked of (`backup.sh files whole`): that finds one changed while its copy was on the way. For 20,000 files that was 24 list requests a pass, and one request for each file at night.
 
 ## A new store
 
 Try it before the project's backups go there. In a folder of its own it puts, changes, deletes and brings back files, and takes all of it away:
 
 ```bash
-docker run --rm --env-file <(grep '^BACKUP_S3_' .env.prod) --entrypoint try-store.sh ghcr.io/jobber-md/postgres-backup:19-5
+docker run --rm --env-file <(grep '^BACKUP_S3_' .env.prod) --entrypoint try-store.sh ghcr.io/jobber-md/postgres-backup:19-6
 ```
 
 ## Commands

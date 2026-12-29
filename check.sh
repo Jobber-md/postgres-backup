@@ -226,6 +226,31 @@ check_files() {
   files 'printf other | rclone rcat s:files/changed'
   ! backup files > /dev/null 2>&1 || fail "a changed file was taken"
   same "one that has changed" "$(files 'rclone cat sealed:changed')" new
+
+  say "files that have no second copy on the server"
+  export BACKUP_FILES=mirrored BACKUP_FILES_ON_SERVER=no
+  # Without the one that watches: its pass at the start would come between.
+  dc stop backup > /dev/null 2>&1
+  backup() { dc run --rm -T --no-deps backup backup.sh "$@"; }
+  files 'rclone purge sealed:; rm -rf /backups/files; rclone purge s:files; rclone mkdir s:files; printf one | rclone rcat s:files/a/kept; printf old | rclone rcat s:files/changed; printf gone | rclone rcat s:files/deleted'
+  backup files
+  same "the copy outside" "$(files 'rclone lsf -R --files-only sealed: | sort | paste -sd " " -')" 'a/kept changed deleted'
+  check_questions 'mirrored, straight from the bucket'
+  files 'rclone purge s:files/many; printf newer | rclone rcat s:files/changed; rclone deletefile s:files/deleted'
+  backup files
+  same "the files that are" "$(files 'rclone lsf -R --files-only --exclude "/.gone/**" sealed: | sort | paste -sd " " -')" 'a/kept changed'
+  same "the changed one" "$(files 'rclone cat sealed:changed')" newer
+  # Once each: the whole pass has copied nothing anew.
+  same "what is gone is kept" "$(files 'rclone cat "sealed:.gone" --include "*/deleted"; rclone cat "sealed:.gone" --include "*/changed"')" goneold
+  files 'printf NEWER | rclone rcat s:files/changed'
+  backup files whole
+  same "one of the same size, at night" "$(files 'rclone cat sealed:changed')" NEWER
+  same "nothing is on the server" "$(files 'ls /backups' | grep -c '^files$' || true)" 0
+  files 'rclone purge s:files; rclone mkdir s:files'
+  ! backup files > /dev/null 2>&1 || fail "an empty bucket was taken for the files"
+  backup restore-files
+  same "the files are back" "$(files 'rclone lsf -R --files-only s:files | sort | paste -sd " " -')" 'a/kept changed'
+  ! dc run --rm -T --no-deps -e BACKUP_S3_ENDPOINT= backup backup.sh files > /dev/null 2>&1 || fail "files without any copy went for a success"
 }
 
 "check_$part"

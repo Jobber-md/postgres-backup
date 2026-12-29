@@ -157,28 +157,43 @@ mirror() {
 # BACKUP_FILES says what the files are. `kept`: one never changes and is never deleted, so what is
 # there is only added to, and one that is lost from the bucket stays here. `mirrored`: they change
 # and are deleted, and what is deleted leaves the backups too, in its time.
+#
+# BACKUP_FILES_ON_SERVER=no: they go from the bucket straight to the store outside, as a second copy
+# of many files beside them would fill the disk. The quick pass then goes by the size: by the time
+# the files came it would write that time to the copy, and the whole pass would copy each once more.
 files() {
+  local from=/backups/files
+  local quick='--update --use-server-modtime'
   local flags
 
   WHOLE=${1:-}
   has_files || return 0
-  mkdir -p /backups/files
+
+  case ${BACKUP_FILES_ON_SERVER:-yes} in
+    yes) mkdir -p "$from" ;;
+    no)
+      is_outside || { echo "backup: the files have no copy: BACKUP_FILES_ON_SERVER is no, and there is no store outside" >&2; return 2; }
+      from=bucket:$S3_BUCKET
+      quick=--size-only
+      ;;
+    *) echo "backup: BACKUP_FILES_ON_SERVER is yes or no" >&2; return 2 ;;
+  esac
 
   case ${BACKUP_FILES:-kept} in
     kept)
-      rclone copy --immutable "bucket:$S3_BUCKET" /backups/files || return
+      [[ $from == bucket:* ]] || rclone copy --immutable "bucket:$S3_BUCKET" "$from" || return
 
       if is_outside; then
         flags=$(outside_flags --ignore-existing)
         # shellcheck disable=SC2086 # the flags, one by one
-        rclone copy --immutable $flags /backups/files sealed: || return
+        rclone copy --immutable $flags "$from" sealed: || return
       fi
       ;;
     mirrored)
-      mirror '' "bucket:$S3_BUCKET" /backups/files || return
+      [[ $from == bucket:* ]] || mirror '' "bucket:$S3_BUCKET" "$from" || return
 
       if is_outside; then
-        mirror "$(outside_flags '--update --use-server-modtime')" /backups/files sealed: || return
+        mirror "$(outside_flags "$quick")" "$from" sealed: || return
       fi
       ;;
     *) echo "backup: BACKUP_FILES is kept or mirrored" >&2; return 2 ;;
