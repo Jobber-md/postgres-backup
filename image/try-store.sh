@@ -53,7 +53,7 @@ run() {
 clean_up() {
   local code=$?
 
-  rclone purge "t:$bucket/$trial" 2> /dev/null || true
+  rclone delete "t:$bucket/$trial" 2> /dev/null || true
 
   if [ -n "$(rclone lsf -R --files-only "t:$bucket/$trial" 2> /dev/null)" ]; then
     echo "✖ $trial is left in the store: delete it" >&2
@@ -83,6 +83,6 @@ rclone move sealed:.gone "sealed:.old/2020-01-01T000000" && rclone move sealed:.
 run files whole
 same "and leaves after its time" "$(names sealed:.gone)" ''
 
-rclone purge "$files"
+rclone delete "$files"
 run restore-files
 same "the files come back" "$(names "$files") $(rclone cat "$files/changed")" 'a/stays changed new'

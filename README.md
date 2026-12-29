@@ -26,7 +26,7 @@ x-backups: &backups
 
 services:
   postgres:
-    image: ghcr.io/jobber-md/postgres-backup:19-3
+    image: ghcr.io/jobber-md/postgres-backup:19-4
     init: true
     stop_grace_period: 2m
     environment:
@@ -38,7 +38,7 @@ services:
       - backups:/backups
 
   backup:
-    image: ghcr.io/jobber-md/postgres-backup:19-3
+    image: ghcr.io/jobber-md/postgres-backup:19-4
     init: true
     command: [backup.sh, watch]
     environment:
@@ -78,7 +78,7 @@ Every 5 minutes the copy of the files outside is compared by the list of the sto
 Try it before the project's backups go there. In a folder of its own it puts, changes, deletes and brings back files, and takes all of it away:
 
 ```bash
-docker run --rm --env-file <(grep '^BACKUP_S3_' .env.prod) --entrypoint try-store.sh ghcr.io/jobber-md/postgres-backup:19-3
+docker run --rm --env-file <(grep '^BACKUP_S3_' .env.prod) --entrypoint try-store.sh ghcr.io/jobber-md/postgres-backup:19-4
 ```
 
 ## Commands
