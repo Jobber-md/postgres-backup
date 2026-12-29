@@ -1,17 +1,17 @@
 # postgres-backup
 
-Общий образ базы и её бэкапов для серверов наших проектов: PostgreSQL 19, [pgBackRest](https://pgbackrest.org) и rclone. Из него запускают два контейнера: саму базу и `backup`, который хранит её копии.
+One image for the database of our servers and its backups: PostgreSQL 19, [pgBackRest](https://pgbackrest.org) and rclone. Two containers run it: the database itself, and `backup`, which keeps the copies.
 
-| Что | Когда | Сколько потеряем вместе с сервером |
+| What | When | Lost with the server at most |
 | --- | --- | --- |
-| Журнал базы | Сразу, не реже раза в 5 минут | До 5 минут |
-| Файлы бакета | Раз в 5 минут | До 5 минут |
-| Все базы сервера | Каждую ночь, по воскресеньям целиком | — |
-| Пробное восстановление | По воскресеньям, из внешнего хранилища | — |
+| The database's journal | At once, at least every 5 minutes | 5 minutes |
+| The files of a bucket | Every 5 minutes | 5 minutes |
+| All databases of the server | Every night, whole on Sundays | — |
+| A trial restore | On Sundays, from the store outside | — |
 
-Всё лежит в двух местах: на сервере и во внешнем хранилище с S3 API, там зашифровано. Первая копия и её проверка делаются сразу после запуска.
+All of it is in two places: on the server, and sealed in a store outside with the S3 API. The first backup is made and checked right after the start.
 
-## Подключение
+## Use
 
 ```yaml
 x-backups: &backups
@@ -26,7 +26,7 @@ x-backups: &backups
 
 services:
   postgres:
-    image: ghcr.io/jobber-md/postgres-backup:19-1
+    image: ghcr.io/jobber-md/postgres-backup:19-2
     init: true
     stop_grace_period: 2m
     environment:
@@ -38,7 +38,7 @@ services:
       - backups:/backups
 
   backup:
-    image: ghcr.io/jobber-md/postgres-backup:19-1
+    image: ghcr.io/jobber-md/postgres-backup:19-2
     init: true
     command: [backup.sh, watch]
     environment:
@@ -55,47 +55,47 @@ services:
       - backup-metrics:/metrics
 ```
 
-- **`init: true` обязателен.** Без него сбой копирования журнала база примет за свой и перезапустится.
-- **Настройки журнала** (`archive_mode` и другие) образ добавляет сам. Свои параметры базы пишите в `command: [postgres, -c, …]`.
-- **Роли и базы проекта** заводит его собственный скрипт, смонтированный в `/docker-entrypoint-initdb.d`.
+- **`init: true` is a must.** Without it the database takes a failed copy of its journal for a crash of its own and restarts.
+- **The settings of the journal** (`archive_mode` and the others) are added by the image. Put your own settings of the database in `command: [postgres, -c, …]`.
+- **The project's roles and databases** are made by a script of its own, mounted into `/docker-entrypoint-initdb.d`.
 
-| Настройка | По умолчанию | Что это |
+| Setting | Default | What it is |
 | --- | --- | --- |
-| `BACKUP_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY` | — | Внешнее хранилище, у каждого проекта свой бакет. Без адреса копии остаются только на сервере |
-| `BACKUP_PASSWORD` | — | Чем зашифрованы внешние копии. Держите его и вне сервера: без него их не открыть |
-| `BACKUP_KEEP_DAYS` | 14 | За сколько дней можно вернуть базу на любой момент. Самые старые данные лежат ещё до недели дольше |
-| `BACKUP_HOUR` | 3 | Час ночной копии, по `TZ` |
-| `BACKUP_FILES` | `kept` | `kept` — файлы не меняются и не удаляются, копия только пополняется. `mirrored` — меняются и удаляются, прежние лежат ещё `BACKUP_KEEP_DAYS` |
-| `BACKUP_STANZA` | `main` | Имя базы внутри копий. У работающего проекта не меняйте: прежние копии станут не видны |
-| `POSTGRES_USER` | `postgres` | Суперпользователь. Если он другой, задайте его обоим контейнерам |
+| `BACKUP_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY` | — | The store outside, with a bucket for each project. Without the endpoint the backups stay on the server alone |
+| `BACKUP_PASSWORD` | — | What the backups outside are sealed with. Keep it off the server too: nothing opens them without it |
+| `BACKUP_KEEP_DAYS` | 14 | How many days back the database can be put as it was at any moment. The oldest data stays up to a week longer |
+| `BACKUP_HOUR` | 3 | The hour of the night's backup, by `TZ` |
+| `BACKUP_FILES` | `kept` | `kept`: files never change and are never deleted, so the copy is only added to. `mirrored`: they change and are deleted, and what was there before stays for `BACKUP_KEEP_DAYS` |
+| `BACKUP_STANZA` | `main` | The name of the database in the backups. Don't change it in a project that runs: the backups made before are no longer seen |
+| `POSTGRES_USER` | `postgres` | The superuser. If it is another, set it for both containers |
 
-Без `S3_BUCKET` копируется только база.
+Without `S3_BUCKET` only the database is backed up.
 
-## Команды
+## Commands
 
 ```bash
-docker compose exec --user postgres backup backup.sh list    # что есть
-docker compose exec --user postgres backup backup.sh check   # восстановить рядом и прочитать целиком
+docker compose exec --user postgres backup backup.sh list    # what there is
+docker compose exec --user postgres backup backup.sh check   # restore aside and read all of it
 ```
 
-Восстановление, при остановленных сервисе, `backup` и `postgres`:
+To restore, with the service, `backup` and `postgres` stopped:
 
 ```bash
-docker compose run --rm --no-deps backup backup.sh restore-database '2027-01-31 14:05:00+02'   # или latest
-docker compose up --detach --no-deps postgres                                                  # проходит журнал
+docker compose run --rm --no-deps backup backup.sh restore-database '2027-01-31 14:05:00+02'   # or latest
+docker compose up --detach --no-deps postgres                                                  # goes through its journal
 docker compose run --rm --no-deps backup backup.sh restore-files
 ```
 
-Для нового сервера команды те же: данные придут из внешнего хранилища. Пока файлы не возвращены, пустой бакет копии не сотрёт: `backup.sh files` откажется работать.
+The commands are the same on a new server: the data comes from the store outside. In `mirrored` mode an empty bucket doesn't erase the copies: `backup.sh files` refuses to work until the files are back.
 
-## Оповещения
+## Alerts
 
-Успехи пишутся в том `/metrics` для node_exporter: `backup_last_success_seconds{what="database|files|check"}`. Проекту нужны правила «давно не было» для каждого из трёх и «ещё ни разу» (`absent`), а также оповещение о том, что журнал не уходит: `pg_stat_archiver` в базе.
+Successes are written to the volume `/metrics` for node_exporter: `backup_last_success_seconds{what="database|files|check"}`. A project needs an alert for each of the three being long ago, one for none so far (`absent`), and one for the journal not leaving: `pg_stat_archiver` in the database.
 
-## Новая версия
+## A new version
 
-Любая правка `image/` — новый номер в `VERSION`: первое число — версия PostgreSQL, второе — наш счётчик. После слияния CI публикует образ, опубликованный номер не перезаписывается. Проекты переходят на него сами, при этом их база один раз перезапускается.
+Any change in `image/` takes a new number in `VERSION`: the first part is the version of PostgreSQL, the second is our own count. CI publishes the image after the merge, and never over a number that is there. Projects move to it by themselves, and their database restarts once.
 
 ```bash
-./check.sh    # всё описанное выше на этой машине, меньше минуты
+./check.sh    # all of the above on this machine, in about a minute
 ```

@@ -1,7 +1,8 @@
 name: CI
 
 # Checks the image. In main it is published too, once under each number of VERSION: a server's
-# database must not get another image under the number it runs.
+# database must not get another image under the number it runs. GitHub refuses the very first push
+# of a new image: run it again.
 on:
   pull_request:
   push:

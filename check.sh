@@ -109,6 +109,8 @@ within 60 "the first backup is made, and restored aside from the store outside" 
 logs=$(dc logs backup)
 [[ $logs == *'first reads whole'* && $logs == *'second reads whole'* ]] || fail "not every database was read"
 within 10 "the files too" has /metrics/backup_files.prom
+logs=$(dc logs backup)
+[[ $logs != *ERROR* ]] || { grep ERROR <<< "$logs" | head -5; fail "errors in putting files to the store outside"; }
 [[ $(backup list) == *'cipher: mixed'* ]] || fail "the store outside is not sealed"
 
 check_database() {
