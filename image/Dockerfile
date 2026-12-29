@@ -7,7 +7,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /backups /metrics /var/spool/pgbackrest /etc/pgbackrest/conf.d \
   && chown postgres:postgres /backups /metrics /var/spool/pgbackrest /etc/pgbackrest /etc/pgbackrest/conf.d
-COPY backup.sh backup-settings.sh with-backups.sh /usr/local/bin/
+COPY backup.sh backup-settings.sh try-store.sh with-backups.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/*.sh
 ENTRYPOINT ["with-backups.sh"]
 CMD ["postgres"]

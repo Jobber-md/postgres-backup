@@ -2,6 +2,7 @@
 # file, and knows no question about a version.
 https://outside {
 	tls internal
+	log
 
 	@version query versionId=*
 	respond @version "NotImplemented" 501

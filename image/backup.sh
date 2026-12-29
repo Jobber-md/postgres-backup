@@ -4,7 +4,7 @@
 #
 #   backup.sh watch            what the container does: all of the below by its time
 #   backup.sh database [full]  a backup of the database now
-#   backup.sh files            the files that are not in the backups yet
+#   backup.sh files [whole]    the files that are not in the backups yet; `whole` asks of each one
 #   backup.sh check            restores the newest backup aside, reads all of it, throws it away
 #   backup.sh list             what there is to restore from
 #   backup.sh restore-database <moment | latest>   into the volume of a stopped database
@@ -24,6 +24,9 @@ is_outside() { [ -n "${BACKUP_S3_ENDPOINT:-}" ]; }
 has_files() { [ -n "${S3_BUCKET:-}" ]; }
 
 export RCLONE_CONFIG=/dev/null
+# rclone asks for a file it has put by its version, and Cloudflare's R2 knows no such question: each
+# file would be an error. A broken upload is seen without it, by the checksum in the answer.
+export RCLONE_CONFIG_BUCKET_NO_HEAD=true RCLONE_CONFIG_STORE_NO_HEAD=true
 
 if has_files; then
   export RCLONE_CONFIG_BUCKET_TYPE=s3 RCLONE_CONFIG_BUCKET_PROVIDER=Other
@@ -42,9 +45,6 @@ if is_outside; then
   export RCLONE_CONFIG_STORE_SECRET_ACCESS_KEY="$BACKUP_S3_SECRET_KEY"
   # The key makes no buckets, and need not be let to look whether there is one.
   export RCLONE_CONFIG_STORE_NO_CHECK_BUCKET=true
-  # rclone asks for a file it has put by its version, and R2 knows no such question: each file would
-  # be an error. A broken upload is seen without it, by the checksum in the answer.
-  export RCLONE_CONFIG_STORE_NO_HEAD=true
   export RCLONE_CONFIG_SEALED_TYPE=crypt RCLONE_CONFIG_SEALED_REMOTE="store:$BACKUP_S3_BUCKET/files"
   RCLONE_CONFIG_SEALED_PASSWORD=$(printf %s "$BACKUP_PASSWORD" | rclone obscure -)
   export RCLONE_CONFIG_SEALED_PASSWORD
@@ -79,12 +79,23 @@ database() {
 # What was changed and deleted lies in here for BACKUP_KEEP_DAYS, by the minute it was found so.
 GONE=.gone
 
+# rclone's flags for the copy outside. It asks the store of each file when it was changed, and every
+# five minutes that is millions of paid questions a month. So most times the list of the files has to
+# do: `quick` flags go by the time a file came there. They miss one that was changed while its copy
+# was on the way, and once a day all of them are asked of.
+outside_flags() {
+  local quick=$1
+
+  [ "$WHOLE" = whole ] || echo "$quick"
+}
+
 is_empty() { [ -z "$(rclone lsf --max-depth 1 --exclude "/$GONE/**" "$1" | head -n 1)" ]; }
 
 # A new server's empty bucket, or one that is lost, must not empty the copies.
 mirror() {
-  local from=$1
-  local to=$2
+  local flags=$1
+  local from=$2
+  local to=$3
   local sep=/
   local day
 
@@ -96,7 +107,8 @@ mirror() {
     return 1
   fi
 
-  rclone sync "$from" "$to" --filter "- /$GONE/**" \
+  # shellcheck disable=SC2086 # the flags, one by one
+  rclone sync $flags "$from" "$to" --filter "- /$GONE/**" \
     --backup-dir "$to$sep$GONE/$(date -u +%Y-%m-%dT%H%M%S)" || return
 
   for day in $(rclone lsf --dirs-only "$to$sep$GONE" 2> /dev/null); do
@@ -110,22 +122,31 @@ mirror() {
 # there is only added to, and one that is lost from the bucket stays here. `mirrored`: they change
 # and are deleted, and what is deleted leaves the backups too, in its time.
 files() {
-  local copy=(rclone copy --immutable)
+  local flags
 
+  WHOLE=${1:-}
   has_files || return 0
+  mkdir -p /backups/files
 
   case ${BACKUP_FILES:-kept} in
-    kept) ;;
-    mirrored) copy=(mirror) ;;
+    kept)
+      rclone copy --immutable "bucket:$S3_BUCKET" /backups/files || return
+
+      if is_outside; then
+        flags=$(outside_flags --ignore-existing)
+        # shellcheck disable=SC2086 # the flags, one by one
+        rclone copy --immutable $flags /backups/files sealed: || return
+      fi
+      ;;
+    mirrored)
+      mirror '' "bucket:$S3_BUCKET" /backups/files || return
+
+      if is_outside; then
+        mirror "$(outside_flags '--update --use-server-modtime')" /backups/files sealed: || return
+      fi
+      ;;
     *) echo "backup: BACKUP_FILES is kept or mirrored" >&2; return 2 ;;
   esac
-
-  mkdir -p /backups/files
-  "${copy[@]}" "bucket:$S3_BUCKET" /backups/files || return
-
-  if is_outside; then
-    "${copy[@]}" /backups/files sealed: || return
-  fi
 
   succeeded files
 }
@@ -218,6 +239,8 @@ is_first() { [ ! -f "$NIGHT" ] || [ ! -f /metrics/backup_check.prom ]; }
 
 # Whole on Sundays, and then it is checked.
 nightly() {
+  "$0" files whole || log "the files were not copied"
+
   if is_first || [ "$(date +%u)" = 7 ]; then
     "$0" database full && "$0" check
   else
@@ -253,7 +276,7 @@ watch() {
 case ${1:-} in
   watch) trap 'exit 0' TERM INT; watch ;;
   database) database "${2:-incr}" ;;
-  files) files ;;
+  files) files "${2:-}" ;;
   check) check ;;
   list) pgbackrest --stanza="$STANZA" info ;;
   restore-database) restore_database "${2:-}" ;;

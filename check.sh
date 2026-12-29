@@ -65,6 +65,8 @@ same() { [ "$2" = "$3" ] || fail "$1: «$2», not «$3»"; }
 sql() { dc exec -T postgres psql --username owner --dbname "$1" -Atc "$2"; }
 backup() { dc exec -T --user postgres backup backup.sh "$@"; }
 has() { dc exec -T backup test -f "$1"; }
+# How many times the store outside was asked of a single file.
+questions() { dc logs outside 2> /dev/null | grep -c '"method":"HEAD"' || true; }
 is_archived() { [ "$(sql first "select last_archived_wal >= '$1' from pg_stat_archiver")" = t ]; }
 
 archive() {
@@ -138,7 +140,45 @@ check_database() {
   within 60 "the backups go on" has /metrics/backup_check.prom
 }
 
+# What each pass costs: it must not grow with the number of the files.
+check_questions() {
+  local before
+  local asked
+
+  # shellcheck disable=SC2016 # for the shell of the container
+  files 'mkdir /tmp/many; for i in $(seq 40); do echo "$i" > "/tmp/many/$i"; done; rclone copy /tmp/many s:files/many'
+  backup files
+  before=$(questions)
+  backup files
+  asked=$(($(questions) - before))
+  [ "$asked" -lt 10 ] || fail "$1: $asked questions of 40 files"
+  backup files whole
+  [ $(($(questions) - before - asked)) -ge 40 ] || fail "$1: the whole pass asked of too few"
+}
+
 check_files() {
+  say "how much the store outside is asked"
+  check_questions mirrored
+  files 'rclone purge s:files/many'
+  backup files
+  files 'rclone purge sealed:.gone; rm -rf /backups/files/.gone'
+
+  say "one changed while its copy was on the way"
+  files 'printf late | rclone rcat s:files/changed; sleep 1; printf old | rclone rcat sealed:changed'
+  backup files whole
+  same "the whole pass sees it" "$(files 'rclone cat sealed:changed')" late
+  files 'printf old | rclone rcat s:files/changed'
+  backup files
+  files 'rclone purge sealed:.gone; rm -rf /backups/files/.gone'
+
+  say "a store is tried before its use"
+  ! dc run --rm -T --no-deps --entrypoint try-store.sh backup > /dev/null 2>&1 || fail "it was tried among the backups"
+  docker run --rm --network "${project}_default" -e RCLONE_NO_CHECK_CERTIFICATE=true \
+    -e BACKUP_S3_ENDPOINT=https://outside -e 'BACKUP_S3_BUCKET="outside"' -e BACKUP_S3_ACCESS_KEY=check \
+    -e BACKUP_S3_SECRET_KEY=check-secret --entrypoint try-store.sh "$IMAGE" > "$folder/log" 2>&1 \
+    || { cat "$folder/log"; fail "the trial of the store"; }
+  same "what it says" "$(tail -n 1 "$folder/log")" 'the store is good, and nothing of the trial is left in it'
+
   say "files are changed and deleted"
   files 'printf new | rclone rcat s:files/changed; rclone deletefile s:files/deleted'
   backup files
@@ -163,6 +203,7 @@ check_files() {
   files 'rclone deletefile s:files/a/kept'
   backup files
   same "one lost from the bucket" "$(files 'rclone cat sealed:a/kept')" one
+  check_questions kept
   files 'printf other | rclone rcat s:files/changed'
   ! backup files > /dev/null 2>&1 || fail "a changed file was taken"
   same "one that has changed" "$(files 'rclone cat sealed:changed')" new

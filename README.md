@@ -26,7 +26,7 @@ x-backups: &backups
 
 services:
   postgres:
-    image: ghcr.io/jobber-md/postgres-backup:19-2
+    image: ghcr.io/jobber-md/postgres-backup:19-3
     init: true
     stop_grace_period: 2m
     environment:
@@ -38,7 +38,7 @@ services:
       - backups:/backups
 
   backup:
-    image: ghcr.io/jobber-md/postgres-backup:19-2
+    image: ghcr.io/jobber-md/postgres-backup:19-3
     init: true
     command: [backup.sh, watch]
     environment:
@@ -70,6 +70,16 @@ services:
 | `POSTGRES_USER` | `postgres` | The superuser. If it is another, set it for both containers |
 
 Without `S3_BUCKET` only the database is backed up.
+
+Every 5 minutes the copy of the files outside is compared by the list of the store alone, as a paid question about each file would add up to millions a month. Every night each file is asked of (`backup.sh files whole`): that finds one changed while its copy was on the way.
+
+## A new store
+
+Try it before the project's backups go there. In a folder of its own it puts, changes, deletes and brings back files, and takes all of it away:
+
+```bash
+docker run --rm --env-file <(grep '^BACKUP_S3_' .env.prod) --entrypoint try-store.sh ghcr.io/jobber-md/postgres-backup:19-3
+```
 
 ## Commands
 
