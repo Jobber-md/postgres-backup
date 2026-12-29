@@ -47,6 +47,12 @@ spool-path=/var/spool/pgbackrest
 log-level-console=warn
 log-level-file=off
 
+# Asked for ahead, a piece that comes with a warning may be taken for a missing one: its mark is
+# written before the piece itself (pgBackRest 2.60, archive/get/get.c). On a new server each comes
+# with one, as the first store is empty, and the database would stop there or start without the rest.
+[global:archive-get]
+archive-async=n
+
 [${BACKUP_STANZA:-main}]
 pg1-path=$PGDATA
 pg1-socket-path=/var/run/postgresql
